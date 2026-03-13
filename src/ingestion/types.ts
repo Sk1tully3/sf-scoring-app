@@ -58,3 +58,56 @@ export type ImportResult = {
     warnings: number
   }
 }
+
+export type KeyPersonInput = {
+  fullName?: string
+  title?: string
+  profileUrl?: string
+  reasonRelevant?: string
+  isPrimaryContact?: boolean
+}
+
+export type KeyPerson = {
+  fullName: string
+  title?: string
+  profileUrl?: string
+  reasonRelevant?: string
+  isPrimaryContact?: boolean
+}
+
+export type OutreachContext = {
+  accountId: string
+  salesNavigatorAccountUrl: string
+  companyName: string
+  accountContextNote?: string
+  keyPeople: KeyPerson[]
+  channel: 'email'
+}
+
+export type SalesNavigatorAccountUrlCandidate = {
+  rawUrl: string
+  normalizedUrl: string
+  lineNumber: number
+}
+
+export type SalesNavigatorQueueResult = {
+  validUrls: SalesNavigatorAccountUrlCandidate[]
+  issues: ImportIssue[]
+}
+
+export type SalesNavigatorCaptureInput = {
+  salesNavigatorAccountUrl: string
+  companyName: string
+  industry?: string | number
+  website?: string | number
+  employeeRangeText?: string | number
+  employeeCountEstimate?: string | number
+  hqLocationText?: string | number
+  country?: string | number
+  accountContextNote?: string | number
+  keyPeople?: KeyPersonInput[]
+}
+
+export type SalesNavigatorImportResult = ImportResult & {
+  outreachContexts: OutreachContext[]
+}
