@@ -117,6 +117,8 @@
 .factor-list,
 .account-list,
 .manual-form,
+.queue-chip-list,
+.people-grid,
 .field-list,
 .detail-list,
 .issue-list,
@@ -127,7 +129,7 @@
 }
 
 .import-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
 }
 
 .import-card,
@@ -191,10 +193,6 @@
   color: var(--muted);
 }
 
-.import-card.featured {
-  background: linear-gradient(180deg, #edf6ff 0%, #ffffff 100%);
-}
-
 .import-card.muted {
   background: var(--panel);
 }
@@ -240,6 +238,78 @@
 .manual-form button {
   width: 100%;
   grid-column: 1 / -1;
+}
+
+.sales-navigator-capture {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.sales-navigator-queue-form .secondary-action {
+  margin-top: 0;
+}
+
+.queue-chip-list,
+.people-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.queue-chip,
+.person-card,
+.single-detail-item {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.queue-chip {
+  display: grid;
+  gap: 6px;
+}
+
+.queue-chip.active {
+  border-color: rgba(74, 144, 226, 0.45);
+  background: rgba(74, 144, 226, 0.08);
+}
+
+.people-section {
+  display: grid;
+  gap: 16px;
+}
+
+.people-section-heading {
+  margin-bottom: 0;
+}
+
+.person-card {
+  display: grid;
+  gap: 12px;
+}
+
+.person-card label,
+.checkbox-row {
+  display: grid;
+  gap: 8px;
+}
+
+.checkbox-row {
+  grid-auto-flow: column;
+  align-items: center;
+  justify-content: start;
+}
+
+.checkbox-row input {
+  margin: 0;
+}
+
+.compact-detail-list {
+  margin-top: 0;
+}
+
+.single-detail-item strong {
+  white-space: pre-wrap;
 }
 
 .field-item {
@@ -429,6 +499,39 @@
   margin-top: 20px;
   display: grid;
   gap: 12px;
+}
+
+.detail-action-row {
+  margin-bottom: 0;
+}
+
+.inline-action {
+  margin-top: 0;
+}
+
+.draft-detail-list,
+.draft-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.draft-body-card {
+  display: grid;
+  gap: 10px;
+}
+
+.draft-body-text {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.draft-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  color: var(--text);
 }
 
 .missing-field-list {

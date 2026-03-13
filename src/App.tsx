@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import './App.css'
-import { demoAccounts } from './demoData'
+import { demoAccounts, demoImportCsvFileName, demoImportCsvText } from './demoData'
 import {
   accountFieldDefinitions,
   importAccountsFromCsv,
   importManualAccount,
+  importSalesNavigatorCapture,
+  parseSalesNavigatorAccountUrls,
   type ImportIssue,
+  type ImportResult,
+  type OutreachContext,
   type NormalizedAccountRecord,
 } from './ingestion'
+import { buildOutboundEmailDraft } from './outboundMessaging'
 import { SCORING_THEME_MAX, scoreAccount, type AccountScoreTheme, type ScoreableAccount } from './scoring'
 
 type ManualFormState = {
@@ -21,6 +26,33 @@ type ManualFormState = {
   country: string
   accountOwner: string
   notes: string
+}
+
+type SalesNavigatorQueueItem = {
+  id: string
+  rawUrl: string
+  normalizedUrl: string
+  lineNumber: number
+}
+
+type SalesNavigatorKeyPersonFormState = {
+  fullName: string
+  title: string
+  profileUrl: string
+  reasonRelevant: string
+}
+
+type SalesNavigatorFormState = {
+  companyName: string
+  industry: string
+  website: string
+  employeeRangeText: string
+  employeeCountEstimate: string
+  hqLocationText: string
+  country: string
+  accountContextNote: string
+  keyPeople: SalesNavigatorKeyPersonFormState[]
+  primaryContactIndex: number | null
 }
 
 type DisplayAccount = {
@@ -38,6 +70,7 @@ type DisplayAccount = {
   missingSignals: string[]
   missingOptionalLabels: string[]
   importWarnings: string[]
+  outreachContext?: OutreachContext
 }
 
 type ImportActivity = {
@@ -59,6 +92,26 @@ const emptyManualForm: ManualFormState = {
   country: '',
   accountOwner: '',
   notes: '',
+}
+
+function createEmptySalesNavigatorForm(): SalesNavigatorFormState {
+  return {
+    companyName: '',
+    industry: '',
+    website: '',
+    employeeRangeText: '',
+    employeeCountEstimate: '',
+    hqLocationText: '',
+    country: '',
+    accountContextNote: '',
+    keyPeople: Array.from({ length: 3 }, () => ({
+      fullName: '',
+      title: '',
+      profileUrl: '',
+      reasonRelevant: '',
+    })),
+    primaryContactIndex: null,
+  }
 }
 
 const fieldLabelLookup = Object.fromEntries(
@@ -100,6 +153,7 @@ function buildAccountDetails(account: ScoreableAccount) {
 
 function toDisplayAccount(
   account: ScoreableAccount & { missingOptionalFields?: string[]; warnings?: string[] },
+  outreachContext?: OutreachContext,
 ): DisplayAccount {
   const explanation = scoreAccount(account)
 
@@ -118,21 +172,47 @@ function toDisplayAccount(
     missingSignals: explanation.missingSignals,
     missingOptionalLabels: (account.missingOptionalFields ?? []).map((fieldKey) => fieldLabelLookup[fieldKey]),
     importWarnings: account.warnings ?? [],
+    outreachContext,
   }
 }
 
 const demoDisplayAccounts: DisplayAccount[] = demoAccounts.map((account) => toDisplayAccount(account)).sort(compareAccounts)
+
+function toImportActivity(label: string, result: Pick<ImportResult, 'issues' | 'stats'>): ImportActivity {
+  return {
+    label,
+    imported: result.stats.imported,
+    rejected: result.stats.rejected,
+    warnings: result.stats.warnings,
+    issues: result.issues,
+  }
+}
 
 function App() {
   const [selectedId, setSelectedId] = useState(demoDisplayAccounts[0].id)
   const [activeMode, setActiveMode] = useState<'demo' | 'imported'>('demo')
   const [manualForm, setManualForm] = useState(emptyManualForm)
   const [importedRecords, setImportedRecords] = useState<NormalizedAccountRecord[]>([])
+  const [outreachContexts, setOutreachContexts] = useState<OutreachContext[]>([])
   const [importActivity, setImportActivity] = useState<ImportActivity | null>(null)
+  const [salesNavigatorUrlInput, setSalesNavigatorUrlInput] = useState('')
+  const [salesNavigatorQueue, setSalesNavigatorQueue] = useState<SalesNavigatorQueueItem[]>([])
+  const [salesNavigatorQueueIssues, setSalesNavigatorQueueIssues] = useState<ImportIssue[]>([])
+  const [salesNavigatorCompletedCount, setSalesNavigatorCompletedCount] = useState(0)
+  const [salesNavigatorForm, setSalesNavigatorForm] = useState<SalesNavigatorFormState>(() => createEmptySalesNavigatorForm())
+  const [generatedDraftAccountId, setGeneratedDraftAccountId] = useState<string | null>(null)
+
+  const outreachContextLookup = useMemo(
+    () => new Map(outreachContexts.map((context) => [context.accountId, context])),
+    [outreachContexts],
+  )
 
   const importedDisplayAccounts = useMemo(
-    () => importedRecords.map((record) => toDisplayAccount(record)).sort(compareAccounts),
-    [importedRecords],
+    () =>
+      importedRecords
+        .map((record) => toDisplayAccount(record, outreachContextLookup.get(record.id)))
+        .sort(compareAccounts),
+    [importedRecords, outreachContextLookup],
   )
   const visibleAccounts =
     activeMode === 'imported' && importedDisplayAccounts.length > 0
@@ -149,12 +229,25 @@ function App() {
   const thirdMetricValue = numericScores.filter((score) => score >= 80).length
   const impactTone = (impact: AccountScoreTheme['impact']) => impact.toLowerCase()
   const isImportedMode = activeMode === 'imported' && importedDisplayAccounts.length > 0
+  const currentSalesNavigatorQueueItem = salesNavigatorQueue[0]
+  const totalSalesNavigatorQueueCount = salesNavigatorQueue.length + salesNavigatorCompletedCount
+  const generatedDraft = useMemo(
+    () =>
+      generatedDraftAccountId === selectedAccount?.id && selectedAccount?.outreachContext
+        ? buildOutboundEmailDraft(selectedAccount, selectedAccount.outreachContext)
+        : null,
+    [generatedDraftAccountId, selectedAccount],
+  )
 
   useEffect(() => {
     if (!visibleAccounts.some((account) => account.id === selectedId)) {
       setSelectedId(visibleAccounts[0]?.id ?? '')
     }
   }, [selectedId, visibleAccounts])
+
+  useEffect(() => {
+    setGeneratedDraftAccountId(null)
+  }, [selectedId, activeMode])
 
   async function handleCsvUpload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
@@ -167,16 +260,11 @@ function App() {
       const text = await file.text()
       const result = importAccountsFromCsv(text)
 
-      setImportActivity({
-        label: `CSV upload • ${file.name}`,
-        imported: result.stats.imported,
-        rejected: result.stats.rejected,
-        warnings: result.stats.warnings,
-        issues: result.issues,
-      })
+      setImportActivity(toImportActivity(`CSV upload • ${file.name}`, result))
 
       if (result.records.length > 0) {
         setImportedRecords(result.records)
+        setOutreachContexts([])
         setActiveMode('imported')
         setSelectedId(result.records[0].id)
       }
@@ -190,24 +278,123 @@ function App() {
     setManualForm((current) => ({ ...current, [name]: value }))
   }
 
+  function handleSalesNavigatorQueueSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    const result = parseSalesNavigatorAccountUrls(salesNavigatorUrlInput)
+
+    setSalesNavigatorQueueIssues(result.issues)
+    setSalesNavigatorCompletedCount(0)
+    setSalesNavigatorForm(createEmptySalesNavigatorForm())
+    setSalesNavigatorQueue(
+      result.validUrls.map((candidate) => ({
+        id: `sales-nav-${candidate.lineNumber}-${candidate.normalizedUrl.replace(/[^a-z0-9]+/gi, '-')}`,
+        ...candidate,
+      })),
+    )
+  }
+
+  function handleSalesNavigatorQueueClear() {
+    setSalesNavigatorQueue([])
+    setSalesNavigatorQueueIssues([])
+    setSalesNavigatorCompletedCount(0)
+    setSalesNavigatorForm(createEmptySalesNavigatorForm())
+  }
+
+  function handleSalesNavigatorFieldChange(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    const { name, value } = event.target
+    setSalesNavigatorForm((current) => ({ ...current, [name]: value }))
+  }
+
+  function handleSalesNavigatorPersonFieldChange(
+    index: number,
+    field: keyof SalesNavigatorKeyPersonFormState,
+    value: string,
+  ) {
+    setSalesNavigatorForm((current) => ({
+      ...current,
+      keyPeople: current.keyPeople.map((person, personIndex) =>
+        personIndex === index ? { ...person, [field]: value } : person,
+      ),
+    }))
+  }
+
+  function handleSalesNavigatorPrimaryContactChange(index: number, checked: boolean) {
+    setSalesNavigatorForm((current) => ({
+      ...current,
+      primaryContactIndex: checked ? index : null,
+    }))
+  }
+
+  function handleSalesNavigatorCapture(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    if (!currentSalesNavigatorQueueItem) {
+      return
+    }
+
+    const result = importSalesNavigatorCapture(
+      {
+        salesNavigatorAccountUrl: currentSalesNavigatorQueueItem.normalizedUrl,
+        companyName: salesNavigatorForm.companyName,
+        industry: salesNavigatorForm.industry,
+        website: salesNavigatorForm.website,
+        employeeRangeText: salesNavigatorForm.employeeRangeText,
+        employeeCountEstimate: salesNavigatorForm.employeeCountEstimate,
+        hqLocationText: salesNavigatorForm.hqLocationText,
+        country: salesNavigatorForm.country,
+        accountContextNote: salesNavigatorForm.accountContextNote,
+        keyPeople: salesNavigatorForm.keyPeople.map((person, index) => ({
+          ...person,
+          isPrimaryContact: salesNavigatorForm.primaryContactIndex === index,
+        })),
+      },
+      importedRecords.map((record) => record.id),
+    )
+
+    setImportActivity(
+      toImportActivity(
+        `Sales Navigator capture • ${salesNavigatorForm.companyName || currentSalesNavigatorQueueItem.normalizedUrl}`,
+        result,
+      ),
+    )
+
+    if (result.records[0] && result.outreachContexts[0]) {
+      setImportedRecords((current) => [result.records[0], ...current])
+      setOutreachContexts((current) => [result.outreachContexts[0], ...current])
+      setSalesNavigatorQueue((current) => current.slice(1))
+      setSalesNavigatorCompletedCount((count) => count + 1)
+      setSalesNavigatorForm(createEmptySalesNavigatorForm())
+      setActiveMode('imported')
+      setSelectedId(result.records[0].id)
+    }
+  }
+
   function handleManualImport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
     const result = importManualAccount(manualForm, importedRecords.map((record) => record.id))
 
-    setImportActivity({
-      label: `Manual import • ${manualForm.companyName || 'New account'}`,
-      imported: result.stats.imported,
-      rejected: result.stats.rejected,
-      warnings: result.stats.warnings,
-      issues: result.issues,
-    })
+    setImportActivity(toImportActivity(`Manual import • ${manualForm.companyName || 'New account'}`, result))
 
     if (result.records[0]) {
       setImportedRecords((current) => [result.records[0], ...current])
       setActiveMode('imported')
       setSelectedId(result.records[0].id)
       setManualForm(emptyManualForm)
+    }
+  }
+
+  function handleDemoImport() {
+    const result = importAccountsFromCsv(demoImportCsvText)
+
+    setImportActivity(toImportActivity(`Bundled demo CSV • ${demoImportCsvFileName}`, result))
+
+    if (result.records.length > 0) {
+      setImportedRecords(result.records)
+      setOutreachContexts([])
+      setActiveMode('imported')
+      setSelectedId(result.records[0].id)
     }
   }
 
@@ -232,9 +419,9 @@ function App() {
           <span className="eyebrow">Augment account fit workbench</span>
           <h1>Score accounts with a transparent heuristic model.</h1>
           <p className="hero-copy">
-            Review ranked accounts using three visible themes: likely large legacy codebase,
-            engineering org size, and signs of AI coding tool usage. The CSV/manual ingestion
-            flow stays intact while each account now shows why it ranked where it did.
+            Start from approved Sales Navigator account URLs, capture account + key-people
+            fields through a guided manual flow, and review ranked accounts with the existing
+            three-theme scoring model. CSV fallback and demo review remain available.
           </p>
         </div>
         <div className="status-card">
@@ -264,13 +451,251 @@ function App() {
       <section className="overview-grid">
         <article className="panel">
           <div className="section-heading">
-            <span className="eyebrow">Import / connect</span>
-            <h2>Keep v1 ingestion simple</h2>
+            <span className="eyebrow">Import</span>
+            <h2>Use Sales Navigator capture, CSV, or manual imports</h2>
           </div>
           <div className="import-grid">
-            <div className="import-card featured">
+            <div className="import-card">
+              <h3>Sales Navigator guided capture</h3>
+              <p>
+                Paste one or more Sales Navigator account URLs, build a review queue, then
+                manually copy visible account and key-person fields into the app.
+              </p>
+              <form className="manual-form sales-navigator-queue-form" onSubmit={handleSalesNavigatorQueueSubmit}>
+                <label className="full-width">
+                  <span>
+                    Account URLs <strong className="field-badge required">Required</strong>
+                  </span>
+                  <textarea
+                    name="salesNavigatorUrlInput"
+                    value={salesNavigatorUrlInput}
+                    onChange={(event) => setSalesNavigatorUrlInput(event.target.value)}
+                    rows={4}
+                    placeholder={[
+                      'https://www.linkedin.com/sales/company/123456',
+                      'https://www.linkedin.com/sales/company/987654',
+                    ].join('\n')}
+                  />
+                </label>
+                <button type="submit">Build URL queue</button>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  onClick={handleSalesNavigatorQueueClear}
+                  disabled={salesNavigatorQueue.length === 0 && totalSalesNavigatorQueueCount === 0}
+                >
+                  Clear queue
+                </button>
+              </form>
+              <span className="helper-text">
+                Manual capture only for this phase: account URLs only, no search/list/person URLs,
+                and no hidden scraping, browser automation, or credential storage.
+              </span>
+
+              {salesNavigatorQueueIssues.length > 0 ? (
+                <div className="issue-list compact-list">
+                  {salesNavigatorQueueIssues.slice(0, 6).map((issue, index) => (
+                    <div key={`${issue.rowNumber}-${index}`} className={`issue-item ${issue.severity}`}>
+                      <span className={`issue-pill ${issue.severity}`}>{issue.severity}</span>
+                      <span>
+                        Line {issue.rowNumber}: {issue.message}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {currentSalesNavigatorQueueItem ? (
+                <div className="sales-navigator-capture">
+                  <div className="section-heading section-heading-inline compact-row">
+                    <div>
+                      <span className="eyebrow">Guided capture</span>
+                      <h3>
+                        {salesNavigatorCompletedCount} captured • {salesNavigatorQueue.length} pending
+                      </h3>
+                    </div>
+                    <div className="account-meta">
+                      <span>Current line {currentSalesNavigatorQueueItem.lineNumber}</span>
+                      <span>{totalSalesNavigatorQueueCount} total queued</span>
+                    </div>
+                  </div>
+
+                  <div className="queue-chip-list" aria-label="Sales Navigator queue preview">
+                    {salesNavigatorQueue.slice(0, 4).map((item, index) => (
+                      <div key={item.id} className={`queue-chip ${index === 0 ? 'active' : ''}`}>
+                        <strong>{index === 0 ? 'Now' : 'Up next'}</strong>
+                        <span>{item.normalizedUrl}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <form className="manual-form sales-navigator-form" onSubmit={handleSalesNavigatorCapture}>
+                    <label className="full-width">
+                      <span>Sales Navigator account URL</span>
+                      <input value={currentSalesNavigatorQueueItem.normalizedUrl} readOnly />
+                    </label>
+                    <label>
+                      <span>
+                        Company name <strong className="field-badge required">Required</strong>
+                      </span>
+                      <input
+                        name="companyName"
+                        value={salesNavigatorForm.companyName}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="Northstar Health"
+                        required
+                      />
+                    </label>
+                    <label>
+                      <span>Industry</span>
+                      <input
+                        name="industry"
+                        value={salesNavigatorForm.industry}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="Healthtech"
+                      />
+                    </label>
+                    <label>
+                      <span>Website</span>
+                      <input
+                        name="website"
+                        value={salesNavigatorForm.website}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="northstarhealth.com"
+                      />
+                    </label>
+                    <label>
+                      <span>Employee range text</span>
+                      <input
+                        name="employeeRangeText"
+                        value={salesNavigatorForm.employeeRangeText}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="1,001-5,000 employees"
+                      />
+                    </label>
+                    <label>
+                      <span>Employee count estimate</span>
+                      <input
+                        name="employeeCountEstimate"
+                        value={salesNavigatorForm.employeeCountEstimate}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="1200"
+                      />
+                    </label>
+                    <label>
+                      <span>HQ / location text</span>
+                      <input
+                        name="hqLocationText"
+                        value={salesNavigatorForm.hqLocationText}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="New York, United States"
+                      />
+                    </label>
+                    <label>
+                      <span>Country</span>
+                      <input
+                        name="country"
+                        value={salesNavigatorForm.country}
+                        onChange={handleSalesNavigatorFieldChange}
+                        placeholder="United States"
+                      />
+                    </label>
+                    <label className="full-width">
+                      <span>Account context note</span>
+                      <textarea
+                        name="accountContextNote"
+                        value={salesNavigatorForm.accountContextNote}
+                        onChange={handleSalesNavigatorFieldChange}
+                        rows={3}
+                        placeholder="Legacy modernization program, active platform work, likely good messaging angle."
+                      />
+                    </label>
+
+                    <div className="full-width people-section">
+                      <div className="section-heading section-heading-inline compact-row people-section-heading">
+                        <div>
+                          <span className="eyebrow">Outreach context</span>
+                          <h3>Key people (0-3)</h3>
+                        </div>
+                        <span className="helper-text">
+                          Stored only for outreach context in this phase and excluded from scoring.
+                        </span>
+                      </div>
+                      <div className="people-grid">
+                        {salesNavigatorForm.keyPeople.map((person, index) => (
+                          <div key={`sales-navigator-person-${index}`} className="person-card">
+                            <div className="field-item-header">
+                              <strong>Person {index + 1}</strong>
+                              <label className="checkbox-row">
+                                <input
+                                  type="checkbox"
+                                  checked={salesNavigatorForm.primaryContactIndex === index}
+                                  onChange={(event) =>
+                                    handleSalesNavigatorPrimaryContactChange(index, event.target.checked)
+                                  }
+                                />
+                                <span>Primary contact</span>
+                              </label>
+                            </div>
+                            <label>
+                              <span>Full name</span>
+                              <input
+                                value={person.fullName}
+                                onChange={(event) =>
+                                  handleSalesNavigatorPersonFieldChange(index, 'fullName', event.target.value)
+                                }
+                                placeholder="Taylor Platform VP"
+                              />
+                            </label>
+                            <label>
+                              <span>Title</span>
+                              <input
+                                value={person.title}
+                                onChange={(event) =>
+                                  handleSalesNavigatorPersonFieldChange(index, 'title', event.target.value)
+                                }
+                                placeholder="VP, Platform Engineering"
+                              />
+                            </label>
+                            <label>
+                              <span>Profile URL</span>
+                              <input
+                                value={person.profileUrl}
+                                onChange={(event) =>
+                                  handleSalesNavigatorPersonFieldChange(index, 'profileUrl', event.target.value)
+                                }
+                                placeholder="linkedin.com/in/taylor-platform"
+                              />
+                            </label>
+                            <label>
+                              <span>Why this person is relevant</span>
+                              <textarea
+                                value={person.reasonRelevant}
+                                onChange={(event) =>
+                                  handleSalesNavigatorPersonFieldChange(index, 'reasonRelevant', event.target.value)
+                                }
+                                rows={2}
+                                placeholder="Owns platform modernization and developer productivity priorities."
+                              />
+                            </label>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button type="submit">Capture account + people</button>
+                  </form>
+                </div>
+              ) : totalSalesNavigatorQueueCount > 0 ? (
+                <p className="helper-text">
+                  Queue complete. Captured {salesNavigatorCompletedCount} of {totalSalesNavigatorQueueCount} queued URLs.
+                </p>
+              ) : null}
+            </div>
+
+            <div className="import-card">
               <h3>CSV upload</h3>
-              <p>Primary v1 path for Sales Navigator or CRM exports. Required: Company name.</p>
+              <p>Fallback path for Sales Navigator or CRM exports. Required: Company name.</p>
               <label className="file-input-label" htmlFor="csv-upload-input">
                 Select CSV file
               </label>
@@ -284,7 +709,14 @@ function App() {
               <span className="helper-text">
                 Unsupported columns are ignored. Known headers are normalized automatically.
               </span>
+              <button type="button" className="secondary-action" onClick={handleDemoImport}>
+                Load sample import dataset
+              </button>
+              <span className="helper-text">
+                Fastest review path: load the bundled CSV, switch to Imported view, then inspect the ranked list and score detail panel.
+              </span>
             </div>
+
             <div className="import-card">
               <h3>Manual import</h3>
               <p>Add a single account manually. Only company name is required for v1.</p>
@@ -595,6 +1027,132 @@ function App() {
                   ))}
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {selectedAccount.outreachContext ? (
+            <div className="detail-followup">
+              <h3>Sales Navigator outreach context</h3>
+              <p className="helper-text">
+                Manual capture only. These people fields are stored for outreach context and do not
+                change the score above.
+              </p>
+
+              <div className="detail-list compact-detail-list">
+                <div className="detail-item">
+                  <span className="helper-text">Channel</span>
+                  <strong>{selectedAccount.outreachContext.channel}</strong>
+                </div>
+                <div className="detail-item">
+                  <span className="helper-text">Sales Navigator account URL</span>
+                  <strong>{selectedAccount.outreachContext.salesNavigatorAccountUrl}</strong>
+                </div>
+              </div>
+
+              {selectedAccount.outreachContext.accountContextNote ? (
+                <div className="detail-item single-detail-item">
+                  <span className="helper-text">Account context</span>
+                  <strong>{selectedAccount.outreachContext.accountContextNote}</strong>
+                </div>
+              ) : null}
+
+              {selectedAccount.outreachContext.keyPeople.length > 0 ? (
+                <div className="people-grid">
+                  {selectedAccount.outreachContext.keyPeople.map((person) => (
+                    <div key={`${person.fullName}-${person.profileUrl ?? person.title ?? 'person'}`} className="person-card">
+                      <div className="field-item-header">
+                        <strong>{person.fullName}</strong>
+                        {person.isPrimaryContact ? (
+                          <span className="field-badge optional">Primary</span>
+                        ) : null}
+                      </div>
+                      <p>{person.title ?? 'Title not captured'}</p>
+                      {person.profileUrl ? <span className="helper-text">{person.profileUrl}</span> : null}
+                      {person.reasonRelevant ? <p>{person.reasonRelevant}</p> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="helper-text">No key people were captured for this account yet.</p>
+              )}
+            </div>
+          ) : null}
+
+          {isImportedMode ? (
+            <div className="detail-followup">
+              <div className="section-heading section-heading-inline compact-row detail-action-row">
+                <div>
+                  <h3>Outbound email draft</h3>
+                  <p className="helper-text">
+                    Generate reviewer-ready email guidance only. Nothing is sent automatically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-action inline-action"
+                  disabled={!selectedAccount.outreachContext}
+                  onClick={() => setGeneratedDraftAccountId(selectedAccount.id)}
+                >
+                  {generatedDraft ? 'Regenerate draft' : 'Generate email draft'}
+                </button>
+              </div>
+
+              {selectedAccount.outreachContext ? (
+                generatedDraft ? (
+                  <>
+                    <div className="detail-list compact-detail-list draft-detail-list">
+                      <div className="detail-item">
+                        <span className="helper-text">Primary contact</span>
+                        <strong>{generatedDraft.recipientLabel}</strong>
+                        {generatedDraft.recipientTitle ? <span>{generatedDraft.recipientTitle}</span> : null}
+                      </div>
+                      <div className="detail-item">
+                        <span className="helper-text">Channel</span>
+                        <strong>{selectedAccount.outreachContext.channel}</strong>
+                        <span>Human review required</span>
+                      </div>
+                      <div className="detail-item">
+                        <span className="helper-text">Subject line</span>
+                        <strong>{generatedDraft.subject}</strong>
+                      </div>
+                    </div>
+
+                    <div className="single-detail-item draft-body-card">
+                      <span className="helper-text">Plain-text draft</span>
+                      <p className="draft-body-text">{generatedDraft.body}</p>
+                    </div>
+
+                    <div className="draft-grid">
+                      <div className="single-detail-item">
+                        <span className="helper-text">Personalization anchors</span>
+                        <ul className="draft-list">
+                          {generatedDraft.personalizationPoints.map((point) => (
+                            <li key={point}>{point}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="single-detail-item">
+                        <span className="helper-text">Reviewer checklist</span>
+                        <ul className="draft-list">
+                          {generatedDraft.reviewChecklist.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <p className="helper-text">
+                    Review the captured account + people context above, then generate a draft when you are
+                    ready to inspect email-ready language.
+                  </p>
+                )
+              ) : (
+                <p className="helper-text">
+                  Email-draft generation is available for Sales Navigator captures with outreach context.
+                  CSV and generic manual imports remain available as fallback review paths.
+                </p>
+              )}
             </div>
           ) : null}
         </aside>

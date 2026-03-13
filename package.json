@@ -7,6 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test:outbound": "tsc -p tsconfig.ingestion-tests.json && node --test .tmp/tests/outboundMessaging.test.js",
+    "test:ingestion": "tsc -p tsconfig.ingestion-tests.json && node --test .tmp/tests/ingestion.test.js",
+    "test:verification": "tsc -p tsconfig.ingestion-tests.json && node --test .tmp/tests/ingestion.test.js .tmp/tests/scoring.test.js .tmp/tests/demoFlow.test.js .tmp/tests/outboundMessaging.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

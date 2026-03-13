@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": ".tmp",
+    "rootDir": ".",
+    "strict": true,
+    "types": ["node"],
+    "skipLibCheck": true,
+    "noEmit": false,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true
+  },
+  "include": ["src/ingestion/**/*.ts", "src/scoring.ts", "src/outboundMessaging.ts", "tests/ingestion.test.ts", "tests/scoring.test.ts", "tests/demoFlow.test.ts", "tests/outboundMessaging.test.ts"]
+}
