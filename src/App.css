@@ -1,0 +1,289 @@
+.app-shell {
+  display: grid;
+  gap: 24px;
+}
+
+.page-header,
+.overview-grid,
+.workspace-grid {
+  display: grid;
+  gap: 24px;
+}
+
+.page-header,
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+}
+
+.page-header {
+  grid-template-columns: minmax(0, 1.8fr) minmax(260px, 0.8fr);
+  padding: 32px;
+  align-items: start;
+}
+
+.hero-copy,
+.section-heading p,
+.account-row p,
+.factor-card p,
+.import-card p {
+  color: var(--muted);
+}
+
+.status-card,
+.detail-summary,
+.factor-card,
+.import-card,
+.metric-card,
+.account-row {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.status-card {
+  display: grid;
+  gap: 8px;
+  padding: 20px;
+}
+
+.status-card strong,
+.metric-card strong,
+.detail-score,
+.score-pill,
+.account-rank {
+  color: var(--text-strong);
+}
+
+.status-label,
+.helper-text,
+.account-meta,
+.detail-meta,
+.eyebrow {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.eyebrow {
+  display: inline-block;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  margin-bottom: 12px;
+}
+
+.overview-grid {
+  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+}
+
+.workspace-grid {
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.85fr);
+}
+
+.panel {
+  padding: 24px;
+}
+
+.section-heading {
+  margin-bottom: 20px;
+}
+
+.section-heading-inline {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.import-grid,
+.metrics-grid,
+.factor-list,
+.account-list {
+  display: grid;
+  gap: 16px;
+}
+
+.import-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.import-card,
+.metric-card,
+.factor-card {
+  padding: 18px;
+}
+
+.import-card h3,
+.account-title-row h3,
+.factor-header h3 {
+  margin: 0;
+}
+
+.import-card button,
+.account-row {
+  font: inherit;
+}
+
+.import-card button {
+  margin-top: 16px;
+  width: 100%;
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: var(--accent);
+  color: #07111f;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.import-card button:disabled {
+  cursor: not-allowed;
+  background: #dbe5f3;
+  color: var(--muted);
+}
+
+.import-card.featured {
+  background: linear-gradient(180deg, #edf6ff 0%, #ffffff 100%);
+}
+
+.import-card.muted {
+  background: var(--panel);
+}
+
+.metrics-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.metric-card {
+  display: grid;
+  gap: 10px;
+}
+
+.metric-card strong {
+  font-size: 2rem;
+}
+
+.account-list {
+  align-content: start;
+}
+
+.account-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 16px;
+  width: 100%;
+  padding: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.account-row.selected {
+  border-color: var(--accent-strong);
+  box-shadow: 0 0 0 3px rgba(74, 144, 226, 0.15);
+}
+
+.account-title-row,
+.factor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-main {
+  display: grid;
+  gap: 10px;
+}
+
+.score-pill,
+.impact-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.score-pill {
+  min-width: 44px;
+  padding: 8px 10px;
+  background: rgba(74, 144, 226, 0.12);
+}
+
+.account-meta,
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.detail-panel {
+  align-content: start;
+}
+
+.detail-summary {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+.detail-score {
+  font-size: 3rem;
+  font-weight: 800;
+  line-height: 1;
+  margin-top: 6px;
+}
+
+.impact-pill {
+  padding: 6px 10px;
+}
+
+.impact-pill.strong {
+  background: rgba(35, 143, 84, 0.14);
+  color: #1f7a49;
+}
+
+.impact-pill.moderate {
+  background: rgba(219, 142, 17, 0.14);
+  color: #9a5d00;
+}
+
+.impact-pill.watch {
+  background: rgba(171, 59, 59, 0.14);
+  color: #a33a3a;
+}
+
+@media (max-width: 1080px) {
+  .page-header,
+  .overview-grid,
+  .workspace-grid,
+  .import-grid,
+  .metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .page-header {
+    padding: 24px;
+  }
+
+  .section-heading-inline,
+  .account-title-row,
+  .factor-header {
+    align-items: start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 640px) {
+  .panel,
+  .page-header {
+    padding: 18px;
+    border-radius: 20px;
+  }
+
+  .account-row {
+    grid-template-columns: 1fr;
+  }
+}
