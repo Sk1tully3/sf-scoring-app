@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react'
 import './App.css'
-import { demoAccounts, type ScoreFactor } from './demoData'
+import { demoAccounts } from './demoData'
 import {
   accountFieldDefinitions,
   importAccountsFromCsv,
@@ -8,6 +8,7 @@ import {
   type ImportIssue,
   type NormalizedAccountRecord,
 } from './ingestion'
+import { SCORING_THEME_MAX, scoreAccount, type AccountScoreTheme, type ScoreableAccount } from './scoring'
 
 type ManualFormState = {
   companyName: string
@@ -27,13 +28,14 @@ type DisplayAccount = {
   name: string
   source: string
   scoreLabel: string
-  scoreValue?: number
+  scoreValue: number
   industry: string
   headcount: string
   summary: string
   nextStep: string
-  factors: ScoreFactor[]
+  factors: AccountScoreTheme[]
   details: Array<{ label: string; value: string }>
+  missingSignals: string[]
   missingOptionalLabels: string[]
   importWarnings: string[]
 }
@@ -63,116 +65,63 @@ const fieldLabelLookup = Object.fromEntries(
   accountFieldDefinitions.map((field) => [field.key, field.label]),
 ) as Record<string, string>
 
-const demoDisplayAccounts: DisplayAccount[] = demoAccounts.map((account) => ({
-  id: account.id,
-  name: account.name,
-  source: account.source,
-  scoreLabel: String(account.score),
-  scoreValue: account.score,
-  industry: account.industry,
-  headcount: account.headcount,
-  summary: account.summary,
-  nextStep: account.nextStep,
-  factors: account.factors,
-  details: [],
-  missingOptionalLabels: [],
-  importWarnings: [],
-}))
-
 function formatCount(value: number) {
   return new Intl.NumberFormat('en-US').format(value)
 }
 
-function buildImportedSummary(record: NormalizedAccountRecord) {
-  if (record.notes) {
-    return record.notes
+function compareAccounts(left: DisplayAccount, right: DisplayAccount) {
+  return right.scoreValue - left.scoreValue || left.name.localeCompare(right.name)
+}
+
+function formatHeadcount(account: ScoreableAccount) {
+  if (account.engineeringHeadcount !== undefined) {
+    return `${formatCount(account.engineeringHeadcount)} engineers`
   }
 
-  const summaryParts = [
-    record.industry,
-    record.country,
-    record.engineeringHeadcount ? `${formatCount(record.engineeringHeadcount)} engineers` : undefined,
-    !record.engineeringHeadcount && record.employeeCount
-      ? `${formatCount(record.employeeCount)} employees`
-      : undefined,
-  ].filter(Boolean)
+  if (account.employeeCount !== undefined) {
+    return `${formatCount(account.employeeCount)} employees`
+  }
 
-  return summaryParts.length > 0
-    ? `${summaryParts.join(' • ')} • imported and normalized for later scoring.`
-    : 'Imported and normalized successfully. Add optional enrichment fields for a richer review.'
+  return 'Headcount not provided'
 }
 
-function buildImportedFactors(record: NormalizedAccountRecord): ScoreFactor[] {
-  const missingOptionalLabels = record.missingOptionalFields.map((fieldKey) => fieldLabelLookup[fieldKey])
-  const completenessImpact: ScoreFactor['impact'] =
-    missingOptionalLabels.length <= 2 ? 'Strong' : missingOptionalLabels.length <= 5 ? 'Moderate' : 'Watch'
-  const validationImpact: ScoreFactor['impact'] = record.warnings.length === 0 ? 'Strong' : 'Watch'
-  const headcountDetail = record.engineeringHeadcount
-    ? `${formatCount(record.engineeringHeadcount)} engineers imported and ready for later scoring.`
-    : record.employeeCount
-      ? `${formatCount(record.employeeCount)} employees imported; engineering headcount is still missing.`
-      : 'No headcount fields were provided yet.'
-
+function buildAccountDetails(account: ScoreableAccount) {
   return [
-    {
-      label: 'Import validation',
-      impact: validationImpact,
-      detail:
-        record.warnings.length === 0
-          ? 'Required fields passed validation and the row normalized cleanly.'
-          : record.warnings.join(' '),
-    },
-    {
-      label: 'Data completeness',
-      impact: completenessImpact,
-      detail:
-        missingOptionalLabels.length === 0
-          ? 'All optional enrichment fields are present.'
-          : `Missing optional fields: ${missingOptionalLabels.join(', ')}.`,
-    },
-    {
-      label: 'Scoring placeholder',
-      impact: 'Watch',
-      detail: `${headcountDetail} Wave 2 keeps the shell ready while the scoring model lands in the next wave.`,
-    },
-  ]
+    account.website ? { label: 'Website', value: account.website } : undefined,
+    account.linkedInUrl ? { label: 'LinkedIn URL', value: account.linkedInUrl } : undefined,
+    account.country ? { label: 'Country', value: account.country } : undefined,
+    account.accountOwner ? { label: 'Account owner', value: account.accountOwner } : undefined,
+    account.employeeCount !== undefined ? { label: 'Employee count', value: formatCount(account.employeeCount) } : undefined,
+    account.engineeringHeadcount !== undefined
+      ? { label: 'Engineering headcount', value: formatCount(account.engineeringHeadcount) }
+      : undefined,
+  ].filter((detail): detail is { label: string; value: string } => detail !== undefined)
 }
 
-function toImportedDisplayAccount(record: NormalizedAccountRecord): DisplayAccount {
-  const missingOptionalLabels = record.missingOptionalFields.map((fieldKey) => fieldLabelLookup[fieldKey])
+function toDisplayAccount(
+  account: ScoreableAccount & { missingOptionalFields?: string[]; warnings?: string[] },
+): DisplayAccount {
+  const explanation = scoreAccount(account)
 
   return {
-    id: record.id,
-    name: record.companyName,
-    source: record.sourceLabel,
-    scoreLabel: 'Pending',
-    industry: record.industry ?? 'Industry not provided',
-    headcount:
-      record.engineeringHeadcount !== undefined
-        ? `${formatCount(record.engineeringHeadcount)} engineers`
-        : record.employeeCount !== undefined
-          ? `${formatCount(record.employeeCount)} employees`
-          : 'Headcount not provided',
-    summary: buildImportedSummary(record),
-    nextStep:
-      'Review the normalized fields now. Placeholder scoring stays visible until the scoring wave is implemented.',
-    factors: buildImportedFactors(record),
-    details: [
-      record.website ? { label: 'Website', value: record.website } : undefined,
-      record.linkedInUrl ? { label: 'LinkedIn URL', value: record.linkedInUrl } : undefined,
-      record.country ? { label: 'Country', value: record.country } : undefined,
-      record.accountOwner ? { label: 'Account owner', value: record.accountOwner } : undefined,
-      record.employeeCount !== undefined
-        ? { label: 'Employee count', value: formatCount(record.employeeCount) }
-        : undefined,
-      record.engineeringHeadcount !== undefined
-        ? { label: 'Engineering headcount', value: formatCount(record.engineeringHeadcount) }
-        : undefined,
-    ].filter((detail): detail is { label: string; value: string } => detail !== undefined),
-    missingOptionalLabels,
-    importWarnings: record.warnings,
+    id: account.id,
+    name: account.companyName,
+    source: account.sourceLabel,
+    scoreLabel: String(explanation.score),
+    scoreValue: explanation.score,
+    industry: account.industry ?? 'Industry not provided',
+    headcount: formatHeadcount(account),
+    summary: explanation.summary,
+    nextStep: explanation.nextStep,
+    factors: explanation.themes,
+    details: buildAccountDetails(account),
+    missingSignals: explanation.missingSignals,
+    missingOptionalLabels: (account.missingOptionalFields ?? []).map((fieldKey) => fieldLabelLookup[fieldKey]),
+    importWarnings: account.warnings ?? [],
   }
 }
+
+const demoDisplayAccounts: DisplayAccount[] = demoAccounts.map((account) => toDisplayAccount(account)).sort(compareAccounts)
 
 function App() {
   const [selectedId, setSelectedId] = useState(demoDisplayAccounts[0].id)
@@ -182,7 +131,7 @@ function App() {
   const [importActivity, setImportActivity] = useState<ImportActivity | null>(null)
 
   const importedDisplayAccounts = useMemo(
-    () => importedRecords.map((record) => toImportedDisplayAccount(record)),
+    () => importedRecords.map((record) => toDisplayAccount(record)).sort(compareAccounts),
     [importedRecords],
   )
   const visibleAccounts =
@@ -196,11 +145,9 @@ function App() {
     .filter((score): score is number => score !== undefined)
   const averageScore = numericScores.length
     ? Math.round(numericScores.reduce((sum, score) => sum + score, 0) / numericScores.length)
-    : 'Pending'
-  const thirdMetricValue = numericScores.length
-    ? numericScores.filter((score) => score >= 80).length
-    : importActivity?.warnings ?? 0
-  const impactTone = (impact: ScoreFactor['impact']) => impact.toLowerCase()
+    : 0
+  const thirdMetricValue = numericScores.filter((score) => score >= 80).length
+  const impactTone = (impact: AccountScoreTheme['impact']) => impact.toLowerCase()
   const isImportedMode = activeMode === 'imported' && importedDisplayAccounts.length > 0
 
   useEffect(() => {
@@ -283,10 +230,11 @@ function App() {
       <header className="page-header">
         <div>
           <span className="eyebrow">Augment account fit workbench</span>
-          <h1>Review imported accounts before scoring logic is finalized.</h1>
+          <h1>Score accounts with a transparent heuristic model.</h1>
           <p className="hero-copy">
-            This shell is wired for the v1 CSV/manual ingestion path, a ranked demo account
-            list, and a score-detail panel that explains why an account looks promising.
+            Review ranked accounts using three visible themes: likely large legacy codebase,
+            engineering org size, and signs of AI coding tool usage. The CSV/manual ingestion
+            flow stays intact while each account now shows why it ranked where it did.
           </p>
         </div>
         <div className="status-card">
@@ -294,8 +242,8 @@ function App() {
           <strong>{isImportedMode ? 'Imported dataset' : 'Demo dataset'}</strong>
           <span>
             {isImportedMode
-              ? `${importedRecords.length} normalized records loaded`
-              : 'Placeholder scoring preserved'}
+              ? `${importedRecords.length} scored imported records loaded`
+              : 'Demo accounts scored with the same heuristic model'}
           </span>
           <div className="status-actions">
             <button type="button" className="secondary-action" onClick={showDemoDataset}>
@@ -503,11 +451,11 @@ function App() {
               <strong>{visibleAccounts.length}</strong>
             </div>
             <div className="metric-card">
-              <span>{numericScores.length > 0 ? 'Avg. score' : 'Scoring'}</span>
+              <span>Avg. score</span>
               <strong>{averageScore}</strong>
             </div>
             <div className="metric-card">
-              <span>{numericScores.length > 0 ? 'Priority accounts' : 'Warnings'}</span>
+              <span>Priority accounts</span>
               <strong>{thirdMetricValue}</strong>
             </div>
           </div>
@@ -519,13 +467,9 @@ function App() {
           <div className="section-heading section-heading-inline">
             <div>
               <span className="eyebrow">{isImportedMode ? 'Imported accounts' : 'Ranked accounts'}</span>
-              <h2>{isImportedMode ? 'Normalized import review' : 'Demo scoring queue'}</h2>
+              <h2>{isImportedMode ? 'Scored import review' : 'Demo scoring queue'}</h2>
             </div>
-            <span className="helper-text">
-              {isImportedMode
-                ? 'Select a row to inspect normalized fields and placeholder scoring state'
-                : 'Select a row to inspect score factors'}
-            </span>
+            <span className="helper-text">Select a row to inspect theme scores and heuristic reasoning.</span>
           </div>
 
           <div
@@ -544,9 +488,7 @@ function App() {
                 <div className="account-main">
                   <div className="account-title-row">
                     <h3>{account.name}</h3>
-                    <span className={`score-pill ${account.scoreValue === undefined ? 'pending' : ''}`}>
-                      {account.scoreLabel}
-                    </span>
+                    <span className="score-pill">{account.scoreLabel}</span>
                   </div>
                   <p>{account.summary}</p>
                   <div className="account-meta">
@@ -570,15 +512,16 @@ function App() {
           <div className="detail-summary">
             <div>
               <span className="helper-text">Composite score</span>
-              <div className={`detail-score ${selectedAccount.scoreValue === undefined ? 'pending' : ''}`}>
-                {selectedAccount.scoreLabel}
-              </div>
+              <div className="detail-score">{selectedAccount.scoreLabel}</div>
             </div>
             <div className="detail-meta">
               <span>{selectedAccount.source}</span>
               <span>{selectedAccount.industry}</span>
               <span>{selectedAccount.headcount}</span>
             </div>
+            <p className="score-method">
+              Model weights: {SCORING_THEME_MAX.legacyCodebase} legacy • {SCORING_THEME_MAX.engineeringOrgSize} engineering • {SCORING_THEME_MAX.aiToolUsage} AI tooling
+            </p>
           </div>
 
           <div className="factor-list">
@@ -586,9 +529,17 @@ function App() {
               <div key={factor.label} className="factor-card">
                 <div className="factor-header">
                   <h3>{factor.label}</h3>
-                  <span className={`impact-pill ${impactTone(factor.impact)}`}>{factor.impact}</span>
+                  <div className="factor-meta-pills">
+                    <span className="factor-score">{factor.score} / {factor.maxScore}</span>
+                    <span className={`impact-pill ${impactTone(factor.impact)}`}>{factor.impact}</span>
+                  </div>
                 </div>
                 <p>{factor.detail}</p>
+                <ul className="factor-evidence">
+                  {factor.evidence.map((evidence) => (
+                    <li key={evidence}>{evidence}</li>
+                  ))}
+                </ul>
               </div>
             ))}
           </div>
@@ -603,6 +554,21 @@ function App() {
               ))}
             </div>
           ) : null}
+
+          <div className="detail-followup">
+            <h3>Signal gaps</h3>
+            {selectedAccount.missingSignals.length > 0 ? (
+              <div className="missing-field-list">
+                {selectedAccount.missingSignals.map((label) => (
+                  <span key={label} className="field-badge optional">
+                    {label}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="helper-text">This record has enough signal to explain all three scoring themes.</p>
+            )}
+          </div>
 
           {isImportedMode ? (
             <div className="detail-followup">

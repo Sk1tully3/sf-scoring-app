@@ -29,7 +29,9 @@
 .account-row p,
 .factor-card p,
 .import-card p,
-.field-item p {
+.field-item p,
+.score-method,
+.factor-evidence {
   color: var(--muted);
 }
 
@@ -118,7 +120,8 @@
 .field-list,
 .detail-list,
 .issue-list,
-.missing-field-list {
+.missing-field-list,
+.factor-evidence {
   display: grid;
   gap: 16px;
 }
@@ -310,7 +313,8 @@
 }
 
 .account-title-row,
-.factor-header {
+.factor-header,
+.factor-meta-pills {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -338,6 +342,18 @@
   background: rgba(74, 144, 226, 0.12);
 }
 
+.factor-score {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: rgba(15, 36, 58, 0.08);
+  color: var(--text-strong);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
 .score-pill.pending {
   min-width: 76px;
   background: rgba(15, 36, 58, 0.08);
@@ -361,6 +377,10 @@
   margin-bottom: 20px;
 }
 
+.score-method {
+  margin: 0;
+}
+
 .detail-score {
   font-size: 3rem;
   font-weight: 800;
@@ -374,6 +394,12 @@
 
 .impact-pill {
   padding: 6px 10px;
+}
+
+.factor-evidence {
+  margin: 0;
+  padding-left: 18px;
+  gap: 8px;
 }
 
 .impact-pill.strong {
